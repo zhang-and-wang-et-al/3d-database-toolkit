@@ -1191,11 +1191,13 @@ public partial class MainWindow : Window
 
     /// <summary>The row of a node, expanding the tree along its first-parent path (the deepest reachable row). A node inside
     /// a folded chain resolves to the folded row.</summary>
-    TreeRow? RowFor(Node target)
+    TreeRow? RowFor(Node target) => Rep == null ? null : RowForChain(InspectorModel.ChainTo(Rep, target));
+
+    /// <summary>The row of one place of a node: <paramref name="chain"/> runs from the root down to it. For a shared node
+    /// (an instance) this is the row of that place, not of the first one.</summary>
+    TreeRow? RowForChain(IReadOnlyList<Node>? chain)
     {
-        if (Rep == null || rows.Count == 0) return null;
-        var chain = InspectorModel.ChainTo(Rep, target);
-        if (chain == null) return null;
+        if (Rep == null || rows.Count == 0 || chain == null || chain.Count == 0 || !ReferenceEquals(chain[0], rows[0].ChainNodes.FirstOrDefault())) return null;
         var row = rows[0];
         // the path nodes the row covers (a single-child chain: the path runs through all of them)
         int k = row.ChainNodes.Count;
@@ -1256,7 +1258,8 @@ public partial class MainWindow : Window
         DetailsBox.Text = InspectorModel.Details(Rep, index!, node);
         DetailsTitle.Text = ReportText.NodeLabel(node);
         FillUnitCards(node);
-        if (ReferenceEquals(node, Preview.Node) || DateTime.Now < skipPreviewUntil) return;   // keeps a before / after comparison
+        bool single = Tree.SelectedItems.Count == 1;
+        if ((single && ReferenceEquals(node, Preview.Node) && Preview.ShowsOne) || DateTime.Now < skipPreviewUntil) return;   // keeps a before / after comparison
         PendingPreview = node;
         PreviewPending();
     }
@@ -1272,7 +1275,14 @@ public partial class MainWindow : Window
     /// is the place that was clicked. Null when the node is not the selected row.</summary>
     internal List<Node>? SelectedAncestors(Node node)
     {
-        if (Tree.SelectedItem is not TreeRow { Node: Node sel } row || !ReferenceEquals(sel, node)) return null;
+        var row = Tree.SelectedItem is TreeRow { Node: Node sel } r0 && ReferenceEquals(sel, node) ? r0
+            : Tree.SelectedItems.Cast<TreeRow>().FirstOrDefault(r => ReferenceEquals(r.Node, node));
+        return row == null ? null : AncestorsOf(row);
+    }
+
+    /// <summary>The ancestors (root first) of the node a tree row shows, along the rows above it: the place of that row.</summary>
+    List<Node> AncestorsOf(TreeRow row)
+    {
         var path = new List<Node>(row.ChainNodes.Take(row.ChainNodes.Count - 1).Reverse());   // folded nodes above it
         int depth = row.Depth;
         for (int i = rows.IndexOf(row) - 1; i >= 0 && depth > 0; i--)
@@ -1346,17 +1356,43 @@ public partial class MainWindow : Window
 
     /// <summary>A click on an object in the Inspect preview: select its geometry in the tree (the branches above it open),
     /// keeping the camera where it is.</summary>
-    void OnPreviewPicked(Node geom)
+    void OnPreviewPicked(Node geom, Node[]? path)
     {
         if (Rep == null) return;
-        if (Tree.SelectedItem is TreeRow { Node: Node cur } && ReferenceEquals(cur, geom) && Tree.SelectedItems.Count == 1) return;
+        if (filterShow != null && !filterShow.Contains(geom)) ClearFilter(refill: true);
+        var row = (path != null ? RowForChain(path) : null) ?? RowFor(geom);
+        if (row?.Node is not Node sel || !ReferenceEquals(sel, geom)) return;
+        bool toggle = (Keyboard.Modifiers & (ModifierKeys.Shift | ModifierKeys.Control)) != 0;
+        if (!toggle && ReferenceEquals(Tree.SelectedItem, row) && Tree.SelectedItems.Count == 1) return;
         Preview.KeepCameraOnce = true;
-        Reveal(new[] { geom });
-        if (Tree.SelectedItem is not TreeRow { Node: Node sel } || !ReferenceEquals(sel, geom)) { Preview.KeepCameraOnce = false; return; }
+        if (toggle)
+        {
+            // Shift / Ctrl + click: add the object to the selection, or take it out when it is selected already
+            if (Tree.SelectedItems.Contains(row)) Tree.SelectedItems.Remove(row);
+            else Tree.SelectedItems.Add(row);
+            Status.Text = $"{Tree.SelectedItems.Count} selected (Shift+click adds or removes an object; Del deletes them, right-click in the tree moves them)";
+        }
+        else
+        {
+            Tree.SelectedItems.Clear();
+            Tree.SelectedItem = row;
+        }
+        Tree.ScrollIntoView(row);
+        if (toggle)
+        {
+            if (Tree.SelectedItems.Count == 0 && Scene?.Root is Node root) { Preview.KeepCameraOnce = true; Preview.ShowNode(root); }   // nothing left: the whole scene, still clickable
+            FocusTreeRow(Tree.SelectedItem);
+            return;
+        }
         // keys go to the tree: Left = the node above, Del = delete, right-click / Shift+F10 = move
-        Dispatcher.BeginInvoke(() => (Tree.ItemContainerGenerator.ContainerFromItem(Tree.SelectedItem) as ListViewItem)?.Focus(),
-            DispatcherPriority.Loaded);
+        FocusTreeRow(row);
         Status.Text = $"Picked {ReportText.NodeLabel(geom)}: Left arrow selects the node above it, Del deletes, right-click in the tree moves";
+    }
+
+    void FocusTreeRow(object? row)
+    {
+        if (row == null) return;
+        Dispatcher.BeginInvoke(() => (Tree.ItemContainerGenerator.ContainerFromItem(row) as ListViewItem)?.Focus(), DispatcherPriority.Loaded);
     }
 
     void OnLocatorOpened()
@@ -1373,7 +1409,9 @@ public partial class MainWindow : Window
         if (PendingPreview == null || !PanelShown(PanelId.Inspect)) return;
         var n = PendingPreview;
         PendingPreview = null;
-        Preview.ShowNode(n);
+        var sel = SelectedNodes();
+        if (sel.Count > 1) Preview.ShowNodes(sel);   // every selected node in orange, each where it sits
+        else Preview.ShowNode(n);
     }
 
     void OnPreviewTry(object sender, RoutedEventArgs e)
@@ -1796,6 +1834,12 @@ public partial class MainWindow : Window
     }
 
     // ============================================================== editing
+
+    /// <summary>The selected rows as places: (node, its ancestors root first). A shared node selected at one place is
+    /// that place only.</summary>
+    List<(Node node, IReadOnlyList<Node> ancestors)> SelectedPlaces() =>
+        Tree.SelectedItems.Cast<TreeRow>().Where(r => r.Node is { } n && n.Kind != Kind.External && !ReferenceEquals(n, Scene?.Root))
+            .Select(r => (r.Node!, (IReadOnlyList<Node>)AncestorsOf(r))).ToList();
 
     internal List<Node> SelectedNodes()
     {
@@ -2230,14 +2274,17 @@ public partial class MainWindow : Window
     void OnDeleteSelected(object sender, RoutedEventArgs e)
     {
         if (Scene == null || Rep == null || busy) return;
-        var nodes = SelectedNodes().Where(n => !ReferenceEquals(n, Scene.Root)).ToList();
-        if (nodes.Count == 0 || !Dialogs.Confirm(DialogOwner, "Delete nodes?",
-                $"Delete {nodes.Count} node(s) and everything below them from the scene? Undo brings them back (Ctrl+Z).", "Delete"))
+        // each selected row is one place: a shared node (an instance) is removed there only, its other places stay
+        var places = SelectedPlaces().Where(p => p.ancestors.Count > 0).ToList();
+        var chosen = new HashSet<Node>(places.Select(p => p.node), ReferenceEqualityComparer.Instance);
+        places = places.Where(p => !p.ancestors.Any(chosen.Contains)).ToList();   // goes with a selected node above it
+        int nodes = places.Count;
+        if (nodes == 0 || !Dialogs.Confirm(DialogOwner, "Delete nodes?",
+                $"Delete {nodes} node(s) and everything below them from the scene? Undo brings them back (Ctrl+Z).", "Delete"))
             return;
-        PushHistory(new Snapshot(Scene, $"delete {nodes.Count} node(s)") { Scope = $"{nodes.Count} node(s)" });
-        foreach (var n in nodes)
-            foreach (var p in (Rep.Parents.TryGetValue(n, out var ps) ? ps : new List<Node>()).ToList())
-                if (p.Children.Contains(n)) Optimizer.ReplaceChild(p, n, Array.Empty<Node>());
+        PushHistory(new Snapshot(Scene, $"delete {nodes} node(s)") { Scope = $"{nodes} node(s)" });
+        foreach (var (n, anc) in places)
+            if (anc[^1].Children.Contains(n)) Optimizer.ReplaceChild(anc[^1], n, Array.Empty<Node>());
         SetModified(true);
         Reanalyse("Deleted");
     }
@@ -2245,18 +2292,19 @@ public partial class MainWindow : Window
     void OnMoveSelected(object sender, RoutedEventArgs e)
     {
         if (Scene == null || Rep == null || busy) return;
-        var nodes = SelectedNodes().Where(n => !ReferenceEquals(n, Scene.Root)).ToList();
+        var places = SelectedPlaces();
+        var nodes = places.Select(p => p.node).ToList();
         if (nodes.Count == 0) return;
         var offset = Dialogs.AskOffset(DialogOwner, "Move nodes",
             $"Move {nodes.Count} node(s) and everything below them by this offset in the world (metres). Undo brings them back (Ctrl+Z).");
         if (offset == null || offset.All(v => v == 0)) return;
-        if (nodes.All(n => Move.WhyNot(Scene, n, Rep.Parents) != null))
+        if (places.All(p => Move.WhyNot(Scene, p.node, p.ancestors) != null))
         {
-            Dialogs.Warn(DialogOwner, "Nothing moved", string.Join(Environment.NewLine, nodes.Select(n => $"{Move.Label(n)}: {Move.WhyNot(Scene, n, Rep.Parents)}")));
+            Dialogs.Warn(DialogOwner, "Nothing moved", string.Join(Environment.NewLine, places.Select(p => $"{Move.Label(p.node)}: {Move.WhyNot(Scene, p.node, p.ancestors)}")));
             return;
         }
         PushHistory(new Snapshot(Scene, $"move {nodes.Count} node(s)") { Scope = $"{nodes.Count} node(s)" });
-        var (moved, skipped) = Move.Translate(Scene, nodes, Rep.Parents, offset);
+        var (moved, skipped) = Move.Translate(Scene, places, Rep.Parents, offset);
         foreach (var s in skipped) Log($"not moved: {s}");
         if (moved == 0) { Dialogs.Warn(DialogOwner, "Nothing moved", string.Join("\n", skipped)); return; }
         SetModified(true);

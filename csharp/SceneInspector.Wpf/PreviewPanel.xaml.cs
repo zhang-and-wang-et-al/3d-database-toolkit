@@ -24,7 +24,7 @@ public partial class PreviewPanel : UserControl
     static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Report, Task<(List<SoftRender.Mesh> meshes, long tris, bool cut)>> contexts = new();
 
     static Task<(List<SoftRender.Mesh> meshes, long tris, bool cut)> ContextFor(Node root, Report rep) =>
-        contexts.GetValue(rep, _ => Task.Run(() => Meshes(root, null, MaxContextTris, 1)));
+        contexts.GetValue(rep, _ => Task.Run(() => Meshes(root, null, MaxContextTris, 1, Array.Empty<Node>())));
 
     /// <summary>Reduced mode for the selection view under the tree: no option bar, no try strip, no legend / verdict / info
     /// lines, colouring fixed to Textured, no mouse camera (double-click raises <see cref="Opened"/>), a quarter of the
@@ -52,12 +52,15 @@ public partial class PreviewPanel : UserControl
     /// <summary>Double-click on the view (compact mode).</summary>
     public event Action? Opened;
 
-    /// <summary>A click (no drag) on an object in the view: the geometry node under the mouse.</summary>
-    public event Action<Node>? Picked;
+    /// <summary>A click (no drag) on an object in the view: the geometry node under the mouse and its place in the scene
+    /// (root first, the geometry last; null when not known).</summary>
+    public event Action<Node, Node[]?>? Picked;
 
     /// <summary>Set before the tree selects a picked node: the next ShowNodes keeps the camera when the picture stays in
     /// scene coordinates (scene around), so the view does not jump.</summary>
     public bool KeepCameraOnce;
+    bool lastPlaced;
+    bool KeepViewOn => !compact && KeepView.IsChecked == true;
     Point? pressAt;
     string title = "";
     SoftRender.Camera? cam;
@@ -138,18 +141,20 @@ public partial class PreviewPanel : UserControl
     bool userPaint;   // the user picked a colouring since the last node / change was shown: try simplify must not override it
     const long MaxPreviewTris = 8_000_000, MaxContextTris = 12_000_000;
 
-    static (List<SoftRender.Mesh> meshes, long tris, bool cut) Meshes(Node node, double[]? start, long budget, int style)
+    /// <param name="above">The ancestors of <paramref name="node"/>'s place (root first): each mesh gets its full path, so a
+    /// click on one instance of a shared geometry finds that instance.</param>
+    static (List<SoftRender.Mesh> meshes, long tris, bool cut) Meshes(Node node, double[]? start, long budget, int style, IReadOnlyList<Node> above)
     {
         var meshes = new List<SoftRender.Mesh>();
         long total = 0;
         bool cut = false;
-        foreach (var (n, w, ss) in SoftRender.GeometryItems(node, start: start))
+        foreach (var (n, w, ss, path) in SoftRender.GeometryPaths(node, start))
         {
             var m = SoftRender.MeshFromGeom(n.Geom, w, ss);
             if (m == null) continue;
             if (total + m.NumTris > budget && meshes.Count > 0) { cut = true; break; }
             total += m.NumTris;
-            m = new SoftRender.Mesh(m.V, m.T, m.Colors, m.Scalar, style, m.Uv, m.Tex, m.Cull) { Source = n };
+            m = new SoftRender.Mesh(m.V, m.T, m.Colors, m.Scalar, style, m.Uv, m.Tex, m.Cull) { Source = n, Path = above.Concat(path).ToArray() };
             meshes.Add(m);
         }
         return (meshes, total, cut);
@@ -164,6 +169,9 @@ public partial class PreviewPanel : UserControl
 
     /// <summary>The nodes the current picture shows (empty after a change or a try).</summary>
     IReadOnlyList<Node> shown = Array.Empty<Node>();
+
+    /// <summary>The picture shows exactly one node (not a multi-selection).</summary>
+    public bool ShowsOne => shown.Count == 1;
 
     /// <summary>Show the current state of a node (and make it the try-simplify target).</summary>
     public void ShowNode(Node node) => ShowNodes(new[] { node });
@@ -185,7 +193,7 @@ public partial class PreviewPanel : UserControl
             Node = null;
             title = "";
             mAfter = new(); mBefore = new(); mContext = new();
-            cam = null;
+            if (!KeepViewOn) cam = null;
             View.Source = null;
             InfoText.Text = "Select a node in the tree. Drag = rotate, right-drag = move, wheel = zoom.";
             return;
@@ -200,9 +208,11 @@ public partial class PreviewPanel : UserControl
         var rep = insp?.Rep;
         bool around = compact ? SceneAround : WholeScene.IsChecked == true;
         bool whole = around && root != null && rep != null && !nodes.Any(n => ReferenceEquals(n, root));
-        bool placed = (whole || nodes.Count > 1) && rep != null;   // drawn where they sit in the scene
+        bool keepView = KeepViewOn;
+        bool placed = (whole || nodes.Count > 1 || keepView) && rep != null;   // drawn where they sit in the scene
         var ctxTask = whole ? ContextFor(root!, rep!) : null;
-        var ancestors = placed ? nodes.Select(n => insp!.SelectedAncestors(n)).ToList() : null;   // the clicked place of a shared node
+        // the clicked place of a shared node (the tree row's path), else its first place
+        var ancestors = nodes.Select(n => insp?.SelectedAncestors(n) ?? (rep != null ? Move.FirstPlace(n, rep.Parents) : new List<Node>())).ToList();
         long selBudget = compact ? MaxPreviewTris / 4 : MaxPreviewTris, ctxBudget = compact ? MaxContextTris / 4 : MaxContextTris;
         Task.Run(() =>
         {
@@ -211,8 +221,8 @@ public partial class PreviewPanel : UserControl
             bool cut = false;
             for (int i = 0; i < nodes.Count && !cut; i++)
             {
-                var start = !placed ? null : ancestors![i] is { } anc ? SoftRender.PathMatrix(anc) : SoftRender.ParentMatrix(nodes[i], rep!.Parents);
-                var part = Meshes(nodes[i], start, Math.Max(selBudget - tris, 1), whole ? 2 : 0);
+                var start = placed ? SoftRender.PathMatrix(ancestors[i]) : null;
+                var part = Meshes(nodes[i], start, Math.Max(selBudget - tris, 1), whole ? 2 : 0, ancestors[i]);
                 meshes.AddRange(part.meshes);
                 tris += part.tris;
                 cut = part.cut || (tris >= selBudget && i < nodes.Count - 1);
@@ -247,8 +257,10 @@ public partial class PreviewPanel : UserControl
             mBefore = new();
             mContext = whole ? ctx.meshes : new();
             SetViewEnabled(false);
-            bool keep = KeepCameraOnce && whole && cam != null;
+            // the camera stays when asked and the picture stays in scene coordinates (else it would point elsewhere)
+            bool keep = cam != null && placed && lastPlaced && (keepView || KeepCameraOnce);
             KeepCameraOnce = false;
+            lastPlaced = placed;
             if (!keep) cam = SoftRender.Camera.Fit(mAfter.Count > 0 ? mAfter : mContext);
             InfoText.Text = $"{title}: {PyFormat.Int(tris)} triangles in {mAfter.Count} geometr{(mAfter.Count == 1 ? "y" : "ies")}" +
                             (cut ? $" (only the first {selBudget / 1_000_000} million triangles are shown)" : "") +
@@ -268,6 +280,7 @@ public partial class PreviewPanel : UserControl
         ClearTry();
         mContext = new();
         shown = Array.Empty<Node>();
+        lastPlaced = false;   // a change is drawn in its own coordinates: the next node gets a fitted camera
         Node = ch.Node;
         title = $"{ch.PassName}: {(ch.Node.Name.Length > 0 ? ch.Node.Name : ch.Node.Cls)}";
         int my = showReq;
@@ -504,12 +517,12 @@ public partial class PreviewPanel : UserControl
         pressAt = null;
         drag = null;
         ViewBorder.ReleaseMouseCapture();
-        if (click && PickAt(p) is { } hit) { Picked?.Invoke(hit); return; }
+        if (click && PickAt(p) is { Source: Node hit } m) { Picked?.Invoke(hit, m.Path); return; }
         RedrawLater(60);
     }
 
     /// <summary>The geometry node drawn at a point of the view (the meshes of the current picture; side by side: none).</summary>
-    Node? PickAt(Point p)
+    SoftRender.Mesh? PickAt(Point p)
     {
         if (cam == null || ViewMode == "side") return null;
         var meshes = ViewMode == "before" && mBefore.Count > 0 ? mBefore : mAfter.Concat(mContext).ToList();
@@ -521,7 +534,7 @@ public partial class PreviewPanel : UserControl
             p = new Point(p.X - o.X, p.Y - o.Y);
             w = View.ActualWidth; h = View.ActualHeight;
         }
-        return SoftRender.Pick(meshes, cam, w, h, p.X, p.Y) is { } hit ? meshes[hit.mesh].Source : null;
+        return SoftRender.Pick(meshes, cam, w, h, p.X, p.Y) is { } hit ? meshes[hit.mesh] : null;
     }
 
     void OnMouseWheel(object sender, MouseWheelEventArgs e)

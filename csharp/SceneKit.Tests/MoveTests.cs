@@ -95,4 +95,24 @@ public class MoveTests : IDisposable
         Assert.Empty(skipped);
         Assert.Equal(before.hi[0] + 4, Box(sc).hi[0], 4);
     }
+
+    [Fact]
+    public void SharedGeometryMovesOnlyAtThePlaceGiven()
+    {
+        var sc = SceneIO.Load(Flt("a.flt"));
+        var geo = sc.IterNodes().First(n => n.Kind == Kind.Geometry);
+        var copy = new Node(Kind.Transform, "osg::MatrixTransform", "copy") { Matrix = Mat.Identity(), Children = { geo } };
+        copy.Matrix[3] = 100;
+        sc.Root!.Children.Add(copy);
+        var rep = Analyzer.Analyze(sc, deepChecks: false);
+        Assert.Equal(2, rep.Parents[geo].Count);
+        var before = Box(sc);                                   // x from 0 to 106
+        var (moved, skipped) = Move.Translate(sc, new[] { ((Node)geo, (IReadOnlyList<Node>)new[] { sc.Root!, copy }) }, rep.Parents, new double[] { 5, 0, 0 });
+        Assert.Equal(1, moved);
+        Assert.Empty(skipped);
+        var after = Box(sc);
+        Assert.Equal(before.lo[0], after.lo[0], 4);             // the first copy stays
+        Assert.Equal(before.hi[0] + 5, after.hi[0], 4);         // the second one moved
+        Assert.Same(geo, sc.IterNodes().First(n => n.Kind == Kind.Geometry));   // still one shared geometry
+    }
 }

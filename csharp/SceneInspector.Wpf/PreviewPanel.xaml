@@ -32,6 +32,8 @@
             <CheckBox x:Name="WholeScene" Content="Scene around" IsChecked="True" Margin="0,0,10,4" VerticalAlignment="Center"
                       ToolTip="Show the rest of the scene in grey around the selected node (the selection in orange)"
                       Checked="OnWholeSceneChanged" Unchecked="OnWholeSceneChanged" />
+            <CheckBox x:Name="KeepView" Content="Keep view" IsChecked="True" Margin="0,0,10,4" VerticalAlignment="Center"
+                      ToolTip="Keep the camera where it is when the selection changes, after a delete, a move or another edit (the picture stays in scene coordinates). Untick to fit the camera to every new selection." />
             <Button Style="{StaticResource Button.Ghost}" local:Ui.Icon="&#xE80F;" Content="Reset View" Click="OnResetView" Margin="0,0,0,4"
                     ToolTip="Fit the camera to the object again" />
         </WrapPanel>

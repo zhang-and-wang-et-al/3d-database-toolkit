@@ -29,9 +29,12 @@ public static class SoftRender
         public Mesh(double[] v, int[] t, double[]? colors = null, double[]? scalar = null, int style = 0, double[]? uv = null, Texture? tex = null,
             bool cull = false)
         { V = v; T = t; Colors = colors; Scalar = scalar; Style = style; Uv = uv; Tex = tex; Cull = cull; }
-        public Mesh WithStyle(int style) => new(V, T, Colors, Scalar, style, Uv, Tex, Cull) { Source = Source };
+        public Mesh WithStyle(int style) => new(V, T, Colors, Scalar, style, Uv, Tex, Cull) { Source = Source, Path = Path };
         /// <summary>The geometry node the mesh was built from (for picking in the view); null when not known.</summary>
         public Node? Source { get; init; }
+        /// <summary>The place of <see cref="Source"/> in the scene: root first, Source last. Tells instances (one shared
+        /// geometry drawn in several places) apart; null when not known.</summary>
+        public Node[]? Path { get; init; }
         public int NumTris => T.Length / 3;
         public int NumVerts => V.Length / 3;
     }

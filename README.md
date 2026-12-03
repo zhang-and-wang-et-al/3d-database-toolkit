@@ -189,18 +189,24 @@ around* are remembered.
 
 **Picking objects in the 3D view.** In a big scene, select the top node in the tree so the Inspect preview shows the
 whole scene, then click an object in the preview (a click without dragging). The tree opens every branch above it and
-selects the geometry that was hit (the deepest node), and the camera stays where it is. *Scene around* (ticked) keeps the
+selects the geometry that was hit (the deepest node), and the camera stays where it is. With instances (one shared
+object drawn in several places) the row of the copy you clicked is selected, not the first copy. **Shift+click** (or
+Ctrl+click) adds an object to the selection, and Shift+click on a selected object takes it out again; every selected
+object is drawn in orange where it sits, and Del or *Move Selected…* then works on all of them. *Scene around* (ticked) keeps the
 rest of the scene in grey around the picked object; untick it to show the object alone. After a pick the keys go to the
 tree: **Left arrow** selects the node above (repeat to climb to the object or group you want), **Del** deletes it, and
-right-click → **Move Selected…** moves it. Dragging still rotates, right-drag moves the camera, the wheel zooms.
+right-click → **Move Selected…** moves it. Delete and Move act on the selected place only: deleting or moving one copy
+of an instance leaves the other copies where they are (the moved copy gets its own transform; the object stays shared).
+**Keep view** (ticked by default) keeps the camera where it is when the selection changes and after a delete, a move or
+another edit; untick it to fit the camera to every new selection, or press *Reset View* once. Dragging still rotates,
+right-drag moves the camera, the wheel zooms.
 
 **Moving nodes.** Right-click nodes in the tree → **Move Selected…** and enter an offset X / Y / Z in metres (world axes,
 a comma works as the decimal separator). The nodes and everything below them shift by it, also under a turned or scaled
 parent; undo with Ctrl+Z. A transform takes the offset into its matrix, an OpenFlight group gets a matrix record, any other
 node (an OpenFlight object, a geometry, an OSG group) gets a new transform above it. Saved as `.flt`, only that matrix
 (or the new group around a geometry) is added; every other record, your own extra records included, is copied as it was.
-Not moved: the scene root, a node used in several places (shared; move the node above it) and a node directly under an
-external reference. With a node and one of its children selected, the child moves once, with its parent.
+Not moved: the scene root and a node directly under an external reference. With a node and one of its children selected, the child moves once, with its parent.
 
 ### Panels and layout
 
