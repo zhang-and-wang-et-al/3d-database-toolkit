@@ -187,6 +187,13 @@ names the selection. It draws a quarter of the triangles the Inspect preview doe
 double-click it to open the same node in the Inspect preview. Collapse it with its arrow; both its state and *Scene
 around* are remembered.
 
+**Picking objects in the 3D view.** In a big scene, select the top node in the tree so the Inspect preview shows the
+whole scene, then click an object in the preview (a click without dragging). The tree opens every branch above it and
+selects the geometry that was hit (the deepest node), and the camera stays where it is. *Scene around* (ticked) keeps the
+rest of the scene in grey around the picked object; untick it to show the object alone. After a pick the keys go to the
+tree: **Left arrow** selects the node above (repeat to climb to the object or group you want), **Del** deletes it, and
+right-click → **Move Selected…** moves it. Dragging still rotates, right-drag moves the camera, the wheel zooms.
+
 **Moving nodes.** Right-click nodes in the tree → **Move Selected…** and enter an offset X / Y / Z in metres (world axes,
 a comma works as the decimal separator). The nodes and everything below them shift by it, also under a turned or scaled
 parent; undo with Ctrl+Z. A transform takes the offset into its matrix, an OpenFlight group gets a matrix record, any other

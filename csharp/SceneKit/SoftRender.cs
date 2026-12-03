@@ -29,7 +29,9 @@ public static class SoftRender
         public Mesh(double[] v, int[] t, double[]? colors = null, double[]? scalar = null, int style = 0, double[]? uv = null, Texture? tex = null,
             bool cull = false)
         { V = v; T = t; Colors = colors; Scalar = scalar; Style = style; Uv = uv; Tex = tex; Cull = cull; }
-        public Mesh WithStyle(int style) => new(V, T, Colors, Scalar, style, Uv, Tex, Cull);
+        public Mesh WithStyle(int style) => new(V, T, Colors, Scalar, style, Uv, Tex, Cull) { Source = Source };
+        /// <summary>The geometry node the mesh was built from (for picking in the view); null when not known.</summary>
+        public Node? Source { get; init; }
         public int NumTris => T.Length / 3;
         public int NumVerts => V.Length / 3;
     }
@@ -297,6 +299,49 @@ public static class SoftRender
             double s = Dist * Math.Tan(Fov * Math.PI / 180 / 2);
             for (int k = 0; k < 3; k++) Target[k] = Target[k] - right[k] * dx * s + up[k] * dy * s;
         }
+    }
+
+    /// <summary>The mesh under pixel (<paramref name="px"/>, <paramref name="py"/>) of a <paramref name="width"/> x
+    /// <paramref name="height"/> picture drawn with <paramref name="cam"/> (the same projection as Render): the nearest
+    /// triangle hit by the ray through that pixel. Back faces count unless the mesh culls them. Null when nothing is hit.</summary>
+    public static (int mesh, double dist)? Pick(IReadOnlyList<Mesh> meshes, Camera cam, double width, double height, double px, double py)
+    {
+        if (width <= 0 || height <= 0) return null;
+        var (eye, fwd, right, up) = cam.Basis();
+        double f = 1.0 / Math.Tan(cam.Fov * Math.PI / 180 / 2), aspect = width / height;
+        double a = (px / width - 0.5) * 2 * aspect / f, b = (0.5 - py / height) * 2 / f;
+        var d = new double[3];
+        for (int k = 0; k < 3; k++) d[k] = fwd[k] + right[k] * a + up[k] * b;
+        double near = cam.Radius * 1e-3;
+        var best = new (double t, int m)[meshes.Count];
+        Parallel.For(0, meshes.Count, mi =>
+        {
+            var m = meshes[mi];
+            double bt = double.PositiveInfinity;
+            var V = m.V; var T = m.T;
+            for (int t = 0; t + 2 < T.Length; t += 3)
+            {
+                int ia = 3 * T[t], ib = 3 * T[t + 1], ic = 3 * T[t + 2];
+                double e1x = V[ib] - V[ia], e1y = V[ib + 1] - V[ia + 1], e1z = V[ib + 2] - V[ia + 2];
+                double e2x = V[ic] - V[ia], e2y = V[ic + 1] - V[ia + 1], e2z = V[ic + 2] - V[ia + 2];
+                double qx = d[1] * e2z - d[2] * e2y, qy = d[2] * e2x - d[0] * e2z, qz = d[0] * e2y - d[1] * e2x;
+                double det = e1x * qx + e1y * qy + e1z * qz;
+                if (Math.Abs(det) < 1e-18 || (m.Cull && det < 0)) continue;
+                double inv = 1 / det;
+                double sx = eye[0] - V[ia], sy = eye[1] - V[ia + 1], sz = eye[2] - V[ia + 2];
+                double u = (sx * qx + sy * qy + sz * qz) * inv;
+                if (u < 0 || u > 1) continue;
+                double rx = sy * e1z - sz * e1y, ry = sz * e1x - sx * e1z, rz = sx * e1y - sy * e1x;
+                double v = (d[0] * rx + d[1] * ry + d[2] * rz) * inv;
+                if (v < 0 || u + v > 1) continue;
+                double dist = (e2x * rx + e2y * ry + e2z * rz) * inv;   // along d, whose forward part is 1: the view depth
+                if (dist > near && dist < bt) bt = dist;
+            }
+            best[mi] = (bt, mi);
+        });
+        int hit = -1; double bd = double.PositiveInfinity;
+        for (int i = 0; i < best.Length; i++) if (best[i].t < bd) { bd = best[i].t; hit = i; }
+        return hit < 0 ? null : (hit, bd);
     }
 
     static double[] Cross(double[] a, double[] b) =>

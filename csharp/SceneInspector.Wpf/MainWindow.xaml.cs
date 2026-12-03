@@ -229,6 +229,7 @@ public partial class MainWindow : Window
         BuildOptimize();
         InitCompanions();
         Preview.Attach(this);
+        Preview.Picked += OnPreviewPicked;
         InitSimplifyEditors();
         InitSelectionView();
         foreach (var (label, _) in InspectorModel.MapMetrics) MapMetricBox.Items.Add(label);
@@ -1341,6 +1342,21 @@ public partial class MainWindow : Window
         SaveLayout();
         selectionTimer.Stop();
         selectionTimer.Start();
+    }
+
+    /// <summary>A click on an object in the Inspect preview: select its geometry in the tree (the branches above it open),
+    /// keeping the camera where it is.</summary>
+    void OnPreviewPicked(Node geom)
+    {
+        if (Rep == null) return;
+        if (Tree.SelectedItem is TreeRow { Node: Node cur } && ReferenceEquals(cur, geom) && Tree.SelectedItems.Count == 1) return;
+        Preview.KeepCameraOnce = true;
+        Reveal(new[] { geom });
+        if (Tree.SelectedItem is not TreeRow { Node: Node sel } || !ReferenceEquals(sel, geom)) { Preview.KeepCameraOnce = false; return; }
+        // keys go to the tree: Left = the node above, Del = delete, right-click / Shift+F10 = move
+        Dispatcher.BeginInvoke(() => (Tree.ItemContainerGenerator.ContainerFromItem(Tree.SelectedItem) as ListViewItem)?.Focus(),
+            DispatcherPriority.Loaded);
+        Status.Text = $"Picked {ReportText.NodeLabel(geom)}: Left arrow selects the node above it, Del deletes, right-click in the tree moves";
     }
 
     void OnLocatorOpened()

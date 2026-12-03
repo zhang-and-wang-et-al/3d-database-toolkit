@@ -51,6 +51,14 @@ public partial class PreviewPanel : UserControl
 
     /// <summary>Double-click on the view (compact mode).</summary>
     public event Action? Opened;
+
+    /// <summary>A click (no drag) on an object in the view: the geometry node under the mouse.</summary>
+    public event Action<Node>? Picked;
+
+    /// <summary>Set before the tree selects a picked node: the next ShowNodes keeps the camera when the picture stays in
+    /// scene coordinates (scene around), so the view does not jump.</summary>
+    public bool KeepCameraOnce;
+    Point? pressAt;
     string title = "";
     SoftRender.Camera? cam;
     int req;
@@ -141,7 +149,8 @@ public partial class PreviewPanel : UserControl
             if (m == null) continue;
             if (total + m.NumTris > budget && meshes.Count > 0) { cut = true; break; }
             total += m.NumTris;
-            meshes.Add(style == 0 ? m : m.WithStyle(style));
+            m = new SoftRender.Mesh(m.V, m.T, m.Colors, m.Scalar, style, m.Uv, m.Tex, m.Cull) { Source = n };
+            meshes.Add(m);
         }
         return (meshes, total, cut);
     }
@@ -238,11 +247,13 @@ public partial class PreviewPanel : UserControl
             mBefore = new();
             mContext = whole ? ctx.meshes : new();
             SetViewEnabled(false);
-            cam = SoftRender.Camera.Fit(mAfter.Count > 0 ? mAfter : mContext);
+            bool keep = KeepCameraOnce && whole && cam != null;
+            KeepCameraOnce = false;
+            if (!keep) cam = SoftRender.Camera.Fit(mAfter.Count > 0 ? mAfter : mContext);
             InfoText.Text = $"{title}: {PyFormat.Int(tris)} triangles in {mAfter.Count} geometr{(mAfter.Count == 1 ? "y" : "ies")}" +
                             (cut ? $" (only the first {selBudget / 1_000_000} million triangles are shown)" : "") +
                             (whole ? $"; scene around it: {PyFormat.Int(ctx.tris)} triangles{(ctx.cut ? $" (first {ctxBudget / 1_000_000} million)" : "")}" : "") +
-                            "   (drag = rotate, right-drag = move, wheel = zoom out to see the scene)";
+                            "   (click = select the object, drag = rotate, right-drag = move, wheel = zoom out to see the scene)";
             if (mAfter.Count == 0 && mContext.Count == 0) View.Source = null;   // nothing to draw: no picture of the last node
             Redraw();
         }, TaskScheduler.FromCurrentSynchronizationContext());
@@ -465,6 +476,7 @@ public partial class PreviewPanel : UserControl
             return;
         }
         drag = (e.ChangedButton == MouseButton.Left ? "orbit" : "pan", e.GetPosition(ViewBorder));
+        pressAt = e.ChangedButton == MouseButton.Left ? e.GetPosition(ViewBorder) : null;
         ViewBorder.CaptureMouse();
     }
 
@@ -487,9 +499,29 @@ public partial class PreviewPanel : UserControl
     void OnMouseUp(object sender, MouseButtonEventArgs e)
     {
         if (compact) return;
+        var p = e.GetPosition(ViewBorder);
+        bool click = e.ChangedButton == MouseButton.Left && pressAt is { } at && Math.Abs(p.X - at.X) + Math.Abs(p.Y - at.Y) < 4;
+        pressAt = null;
         drag = null;
         ViewBorder.ReleaseMouseCapture();
+        if (click && PickAt(p) is { } hit) { Picked?.Invoke(hit); return; }
         RedrawLater(60);
+    }
+
+    /// <summary>The geometry node drawn at a point of the view (the meshes of the current picture; side by side: none).</summary>
+    Node? PickAt(Point p)
+    {
+        if (cam == null || ViewMode == "side") return null;
+        var meshes = ViewMode == "before" && mBefore.Count > 0 ? mBefore : mAfter.Concat(mContext).ToList();
+        double w = ViewBorder.ActualWidth, h = ViewBorder.ActualHeight;
+        // the picture is fitted into the border: map the point into the image area
+        if (View.ActualWidth > 0 && View.ActualHeight > 0)
+        {
+            var o = View.TranslatePoint(new Point(0, 0), ViewBorder);
+            p = new Point(p.X - o.X, p.Y - o.Y);
+            w = View.ActualWidth; h = View.ActualHeight;
+        }
+        return SoftRender.Pick(meshes, cam, w, h, p.X, p.Y) is { } hit ? meshes[hit.mesh].Source : null;
     }
 
     void OnMouseWheel(object sender, MouseWheelEventArgs e)
