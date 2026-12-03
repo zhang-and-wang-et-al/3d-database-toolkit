@@ -1506,6 +1506,8 @@ public partial class MainWindow : Window
         menu.Items.Add(MenuEntry("Select Similar Objects", "", OnSelectSimilar, any && Rep != null,
             tip: "Find copies of this object (or the nearest object above it) elsewhere in the scene and show them in Problems › Similar"));
         menu.Items.Add(new Separator());
+        menu.Items.Add(MenuEntry("Move Selected…", "", OnMoveSelected, any,
+            tip: "Shift the selected nodes by an offset in metres (world X / Y / Z). Undo with Ctrl+Z"));
         menu.Items.Add(MenuEntry("Delete Selected", "", OnDeleteSelected, any, gesture: "Del"));
         menu.Items.Add(MenuEntry("Hide Selected (Node Mask 0)", "", OnSetMask, any, tag: "hide"));
         menu.Items.Add(MenuEntry("Unhide Selected", "", OnSetMask, any, tag: "show"));
@@ -2222,6 +2224,28 @@ public partial class MainWindow : Window
                 if (p.Children.Contains(n)) Optimizer.ReplaceChild(p, n, Array.Empty<Node>());
         SetModified(true);
         Reanalyse("Deleted");
+    }
+
+    void OnMoveSelected(object sender, RoutedEventArgs e)
+    {
+        if (Scene == null || Rep == null || busy) return;
+        var nodes = SelectedNodes().Where(n => !ReferenceEquals(n, Scene.Root)).ToList();
+        if (nodes.Count == 0) return;
+        var offset = Dialogs.AskOffset(DialogOwner, "Move nodes",
+            $"Move {nodes.Count} node(s) and everything below them by this offset in the world (metres). Undo brings them back (Ctrl+Z).");
+        if (offset == null || offset.All(v => v == 0)) return;
+        if (nodes.All(n => Move.WhyNot(Scene, n, Rep.Parents) != null))
+        {
+            Dialogs.Warn(DialogOwner, "Nothing moved", string.Join(Environment.NewLine, nodes.Select(n => $"{Move.Label(n)}: {Move.WhyNot(Scene, n, Rep.Parents)}")));
+            return;
+        }
+        PushHistory(new Snapshot(Scene, $"move {nodes.Count} node(s)") { Scope = $"{nodes.Count} node(s)" });
+        var (moved, skipped) = Move.Translate(Scene, nodes, Rep.Parents, offset);
+        foreach (var s in skipped) Log($"not moved: {s}");
+        if (moved == 0) { Dialogs.Warn(DialogOwner, "Nothing moved", string.Join("\n", skipped)); return; }
+        SetModified(true);
+        Reanalyse($"Moved {moved} node(s) by {offset[0]:0.###}, {offset[1]:0.###}, {offset[2]:0.###} m"
+            + (skipped.Count > 0 ? $" ({skipped.Count} skipped, see the log)" : ""));
     }
 
     void OnSetMask(object sender, RoutedEventArgs e)

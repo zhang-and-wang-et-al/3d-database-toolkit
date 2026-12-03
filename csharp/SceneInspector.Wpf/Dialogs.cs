@@ -118,6 +118,57 @@ public static class Dialogs
         return result;
     }
 
+    /// <summary>Asks for an offset X / Y / Z in metres (a comma works as the decimal separator, an empty box is 0).
+    /// Null when cancelled.</summary>
+    public static double[]? AskOffset(Window? owner, string title, string message)
+    {
+        double[]? result = null;
+        var w = NewWindow(owner, title);
+        var boxes = new[] { new TextBox { Text = "0", Width = 90 }, new TextBox { Text = "0", Width = 90 }, new TextBox { Text = "0", Width = 90 } };
+        var error = new TextBlock { Text = "Enter numbers in metres, for example 2.5 or -0,3.", Foreground = Ui.Brush("Sev.High"), Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 14, 0, 0) };
+        string[] axes = { "X", "Y", "Z" };
+        for (int i = 0; i < 3; i++)
+        {
+            row.Children.Add(new TextBlock { Text = axes[i], Foreground = Ui.Brush("TextMuted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(i == 0 ? 0 : 16, 0, 8, 0) });
+            row.Children.Add(boxes[i]);
+        }
+        row.Children.Add(new TextBlock { Text = "m", Foreground = Ui.Brush("TextMuted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) });
+        var extra = new StackPanel();
+        extra.Children.Add(row);
+        extra.Children.Add(error);
+        var ok = new Button { Content = "Move", MinWidth = 88, IsDefault = true, Style = (Style)Application.Current.FindResource("Button.Accent") };
+        var cancel = new Button { Content = "Cancel", MinWidth = 88, IsCancel = true, Margin = new Thickness(8, 0, 0, 0) };
+        static bool Read(TextBox b, out double v)
+        {
+            var t = b.Text.Trim().Replace(',', '.');
+            if (t.Length == 0) { v = 0; return true; }
+            return double.TryParse(t, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v) && double.IsFinite(v);
+        }
+        void Check()
+        {
+            bool all = true;
+            foreach (var b in boxes) { bool good = Read(b, out _); Ui.SetInvalid(b, !good); all &= good; }
+            error.Visibility = all ? Visibility.Collapsed : Visibility.Visible;
+            ok.IsEnabled = all;
+        }
+        foreach (var b in boxes) b.TextChanged += (_, _) => Check();
+        ok.Click += (_, _) =>
+        {
+            var v = new double[3];
+            for (int i = 0; i < 3; i++) if (!Read(boxes[i], out v[i])) return;
+            result = v;
+            w.DialogResult = true;
+        };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 20, 0, 0) };
+        buttons.Children.Add(ok);
+        buttons.Children.Add(cancel);
+        w.Content = Body(title, message, "", "Accent", extra, buttons);
+        w.Loaded += (_, _) => { boxes[0].Focus(); boxes[0].SelectAll(); };
+        w.ShowDialog();
+        return result;
+    }
+
     /// <summary>Save Copy to Folder: the target folder (with Browse…), the master file name and *Include unchanged files*.
     /// The folder must lie outside <paramref name="databaseFolder"/> (the same rule as <see cref="SaveCopy.ToFolder"/>);
     /// an existing non-empty folder only gets a note. Null when cancelled.</summary>

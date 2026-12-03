@@ -187,6 +187,14 @@ names the selection. It draws a quarter of the triangles the Inspect preview doe
 double-click it to open the same node in the Inspect preview. Collapse it with its arrow; both its state and *Scene
 around* are remembered.
 
+**Moving nodes.** Right-click nodes in the tree → **Move Selected…** and enter an offset X / Y / Z in metres (world axes,
+a comma works as the decimal separator). The nodes and everything below them shift by it, also under a turned or scaled
+parent; undo with Ctrl+Z. A transform takes the offset into its matrix, an OpenFlight group gets a matrix record, any other
+node (an OpenFlight object, a geometry, an OSG group) gets a new transform above it. Saved as `.flt`, only that matrix
+(or the new group around a geometry) is added; every other record, your own extra records included, is copied as it was.
+Not moved: the scene root, a node used in several places (shared; move the node above it) and a node directly under an
+external reference. With a node and one of its children selected, the child moves once, with its parent.
+
 ### Panels and layout
 
 Every panel (Tree, Inspect, Problems, Textures, Optimize, Review) can leave the window: **View → … in its own window**, or the pop-out button on a tab, puts it into a window of its own (another place on the screen, a second monitor); closing that window docks it back. The layout (which panels are out, where their windows are, the selection view, the main window's position, size and maximised state, and the tree/side split) is saved in `%LOCALAPPDATA%\SceneInspector\layout.json` when you close the inspector and after every pop-out or dock, and read on start; a file that cannot be read is ignored and the default layout is used. **View → Reset Layout** restores the default. **F1** (or the **?** button) opens this README at the section of the panel you are in.
@@ -521,7 +529,7 @@ With the *meshoptimizer* simplifier (see *Simplifier* above) the strategies mean
 * **Review** tab: every geometry the last run created or changed, with pass, triangles / vertices before → after
   and the damage check (worst first); a geometry that lost a texture unit gets a "texture unit 1 dropped" chip and
   counts as *check*. Double click = before / after in the 3D preview and the node in the tree.
-* **Undo / Redo** (Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z, 10 levels) for optimisation runs, texture edits, deletes and
+* **Undo / Redo** (Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z, 10 levels) for optimisation runs, texture edits, deletes, moves and
   hide / unhide. It restores the scene in place, shared objects stay shared. The **History** list in Review shows
   every step with its triangle / draw call change; click one to undo or redo up to it.
 * **Checkpoints**: after every step the changed files of the new state are written to
